@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Integrity AI — Procurement Verification</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🛡️</text></svg>">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true">◈</span>
+    <div>
+      <h1>Integrity AI</h1>
+      <p>Procurement fraud verification</p>
+    </div>
+  </div>
+  <div class="session">
+    <span id="session-label" class="muted">Not signed in</span>
+    <button id="signout" class="ghost" hidden>Sign out</button>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-view="verify" role="tab">Verify a bidder</button>
+  <button class="tab" data-view="security" role="tab">Security demo</button>
+  <button class="tab" data-view="audit" role="tab">Audit trail</button>
+</nav>
+
+<main>
+  <!-- ================= LOGIN ================= -->
+  <section id="login-panel" class="card narrow">
+    <h2>Sign in</h2>
+    <p class="muted">
+      Officer credentials are required to view director personal data.
+      Analysts can search the registry and see risk flags only.
+    </p>
+    <form id="login-form" autocomplete="off">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" required
+             autocomplete="username" value="officer.rao">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" required
+             autocomplete="current-password">
+      <button type="submit" class="primary">Sign in</button>
+    </form>
+    <p id="login-error" class="error" role="alert" hidden></p>
+    <details class="hint">
+      <summary>Demo accounts</summary>
+      <ul>
+        <li><code>officer.rao</code> — full access, may decrypt director PII</li>
+        <li><code>analyst.iyer</code> — registry search, PII redacted</li>
+        <li><code>auditor.das</code> — audit trail only</li>
+      </ul>
+      <p class="muted">Passwords are set at seed time; see the README.</p>
+    </details>
+  </section>
+
+  <!-- ================= VERIFY ================= -->
+  <section id="view-verify" class="view" hidden>
+    <div class="card">
+      <h2>Look up a bidding company</h2>
+      <form id="search-form" autocomplete="off">
+        <div class="row">
+          <input id="search-input" type="text" placeholder="Company name, e.g. Vortex"
+                 aria-label="Company name" required>
+          <button type="submit" class="primary">Search</button>
+        </div>
+      </form>
+      <p id="search-status" class="muted"></p>
+      <div id="violations" class="violations" hidden></div>
+      <ul id="results" class="results"></ul>
+    </div>
+
+    <div id="detail" class="card" hidden></div>
+  </section>
+
+  <!-- ================= SECURITY DEMO ================= -->
+  <section id="view-security" class="view" hidden>
+    <div class="card">
+      <h2>Injection defence</h2>
+      <p class="muted">
+        Each payload below is run through the live code path — the same
+        validator and the same query builder the search box uses — and the
+        <code>companies</code> table is counted before and after.
+      </p>
+      <div class="row">
+        <input id="payload-input" type="text" aria-label="Custom payload"
+               value="'; DROP TABLE companies;--">
+        <button id="run-probe" class="danger">Run payload</button>
+      </div>
+      <button id="run-suite" class="ghost">Run the full probe suite</button>
+      <div id="probe-output" class="probe-output"></div>
+    </div>
+
+    <div class="card">
+      <h2>Encryption at rest</h2>
+      <p class="muted">
+        The exact bytes stored in the <code>directors</code> table, read with raw
+        SQL that bypasses the application's decryption layer.
+      </p>
+      <button id="run-encryption" class="ghost">Show stored ciphertext</button>
+      <div id="encryption-output" class="probe-output"></div>
+    </div>
+  </section>
+
+  <!-- ================= AUDIT ================= -->
+  <section id="view-audit" class="view" hidden>
+    <div class="card">
+      <h2>Audit trail</h2>
+      <p class="muted">
+        Every login, search, rejected input and PII decryption. Visible to
+        officers and auditors.
+      </p>
+      <button id="refresh-audit" class="ghost">Refresh</button>
+      <div id="audit-output"></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>
+    Registry data is a <strong>stub</strong>: 15 fabricated companies standing in
+    for MCA21, which publishes no free API.
+    <a href="/docs">API documentation</a>
+  </p>
+</footer>
+
+<script src="/app.js"></script>
+</body>
+</html>

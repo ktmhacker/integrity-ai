@@ -1,0 +1,44 @@
+# `docker compose up --build` brings up Postgres + the API + seed data.
+#
+# FERNET_KEY and JWT_SECRET come from your .env (copy .env.example and run
+# `python -m app.keygen`). They are never baked into the image.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: integrity
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-integrity-local-dev}
+      POSTGRES_DB: integrity
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U integrity -d integrity"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Not published to the host: only the app needs to reach the database.
+    expose:
+      - "5432"
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://integrity:${POSTGRES_PASSWORD:-integrity-local-dev}@db:5432/integrity
+      FERNET_KEY: ${FERNET_KEY:?set FERNET_KEY in .env - run `python -m app.keygen`}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env - run `python -m app.keygen`}
+      APP_ENV: ${APP_ENV:-development}
+      DEMO_OFFICER_PASSWORD: ${DEMO_OFFICER_PASSWORD:-}
+      DEMO_ANALYST_PASSWORD: ${DEMO_ANALYST_PASSWORD:-}
+      DEMO_AUDITOR_PASSWORD: ${DEMO_AUDITOR_PASSWORD:-}
+    ports:
+      - "8000:8000"
+    command: >
+      sh -c "python -m scripts.seed &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+volumes:
+  pgdata:

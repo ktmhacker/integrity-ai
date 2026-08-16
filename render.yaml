@@ -1,0 +1,47 @@
+# Render blueprint: one web service + one managed Postgres.
+# Render terminates TLS, so HTTPS in transit is handled at the edge.
+
+databases:
+  - name: integrity-db
+    databaseName: integrity
+    user: integrity
+    plan: free
+
+services:
+  - type: web
+    name: integrity-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # Seed is idempotent - it skips rows that already exist.
+    startCommand: python -m scripts.seed && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      # Pin the interpreter. Render's default floats, and a silent major-version
+      # bump is a bad way to find out your build no longer works.
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DATABASE_URL
+        # Render emits a bare postgresql:// URL, which SQLAlchemy would map to
+        # psycopg2. app/config.py rewrites the scheme to psycopg (v3), the
+        # driver actually installed. See Settings.sqlalchemy_url.
+        fromDatabase:
+          name: integrity-db
+          property: connectionString
+      - key: APP_ENV
+        value: production
+      - key: TRUST_PROXY_HEADERS
+        # Render's load balancer sets X-Forwarded-For, so rate limiting keys on
+        # the real client rather than on the proxy.
+        value: "true"
+      # generateValue makes Render mint the secret and keep it out of the repo.
+      - key: FERNET_KEY
+        sync: false          # paste the output of `python -m app.keygen`
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DEMO_OFFICER_PASSWORD
+        sync: false
+      - key: DEMO_ANALYST_PASSWORD
+        sync: false
+      - key: DEMO_AUDITOR_PASSWORD
+        sync: false

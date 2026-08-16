@@ -135,7 +135,7 @@ def test_token_signed_with_another_key_is_rejected(client):
         {
             "sub": "1",
             "role": "officer",
-            "exp": dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1),
+            "exp": dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
         },
         "an-attacker-chosen-secret-of-sufficient-length-32+",
         algorithm="HS256",
@@ -146,7 +146,7 @@ def test_token_signed_with_another_key_is_rejected(client):
 
 def test_expired_token_is_rejected(client):
     settings = get_settings()
-    past = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=2)
+    past = dt.datetime.now(dt.UTC) - dt.timedelta(hours=2)
     expired = jwt.encode(
         {"sub": "1", "role": "officer", "iat": past, "exp": past + dt.timedelta(minutes=1)},
         settings.resolved_jwt_secret(),

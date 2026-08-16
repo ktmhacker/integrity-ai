@@ -85,7 +85,7 @@ class Company(Base):
     is_blacklisted: Mapped[bool] = mapped_column(Boolean, default=False)
     blacklist_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
-    directors: Mapped[list["Director"]] = relationship(
+    directors: Mapped[list[Director]] = relationship(
         back_populates="company", cascade="all, delete-orphan", lazy="selectin"
     )
 

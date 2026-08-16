@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from app.limiter import limiter
-from tests.conftest import SAMPLE_CIN
 
 
 @pytest.fixture
@@ -104,5 +103,5 @@ def test_openapi_schema_is_valid(client):
     response = client.get("/openapi.json")
     assert response.status_code == 200
     paths = response.json()["paths"]
-    assert f"/api/companies/{{cin}}/directors" in paths
+    assert "/api/companies/{cin}/directors" in paths
     assert "/api/demo/injection" in paths

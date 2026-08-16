@@ -86,7 +86,7 @@ def authenticate(db: Session, username: str, password: str) -> User | None:
 def create_access_token(user: User) -> tuple[str, int]:
     settings = get_settings()
     expires_in = settings.jwt_expire_minutes * 60
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     payload = {
         "sub": str(user.id),
         "username": user.username,

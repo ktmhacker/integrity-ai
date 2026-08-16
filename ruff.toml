@@ -1,0 +1,36 @@
+# Lint configuration. Run: ruff check app scripts tests
+
+line-length = 100
+target-version = "py312"
+
+[lint]
+select = [
+    "F",    # pyflakes - unused imports, undefined names
+    "E9",   # syntax / IO errors
+    "B",    # bugbear - likely bugs
+    "UP",   # pyupgrade - outdated idioms
+    "I",    # import sorting
+]
+ignore = [
+    # UP042 wants enum.StrEnum instead of (str, Enum). Keeping the explicit
+    # str mixin: SQLAlchemy's Enum column type and Pydantic both serialise it
+    # predictably, and StrEnum changes __str__ semantics in ways that would
+    # need re-verifying across the ORM boundary for no functional gain.
+    "UP042",
+]
+
+[lint.flake8-bugbear]
+# B008 flags function calls in argument defaults. FastAPI's entire dependency
+# injection system is built on exactly that pattern - `db: Session =
+# Depends(get_db)` is the documented idiom, not an accident. Exempting these
+# three keeps B008 useful for real mutable-default bugs elsewhere.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "app.security.require_role",
+]
+
+[lint.per-file-ignores]
+# conftest sets environment variables that must be in place before any app
+# module is imported, so its imports cannot all sit at the top.
+"tests/conftest.py" = ["E402"]

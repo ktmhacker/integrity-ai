@@ -140,6 +140,41 @@ th { color: var(--muted); font-size: .76rem; text-transform: uppercase; letter-s
 td.redacted { color: var(--muted); font-family: var(--mono); font-size: .82rem; }
 .table-wrap { overflow-x: auto; }
 
+/* ---------- tender screening ---------- */
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .5rem 1rem; }
+
+.bid-row {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  gap: .5rem; margin-bottom: .5rem;
+}
+.bid-row button { padding: .4rem .7rem; line-height: 1; color: var(--muted); }
+.bid-row button:hover { color: var(--bad); border-color: var(--bad); }
+
+.button-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .9rem; }
+.button-row .primary { width: auto; margin-top: 0; margin-left: auto; }
+
+/* Band colours mirror the badge palette so a card reads at a glance. */
+.probe.band-high   { border-left: 3px solid var(--bad); }
+.probe.band-medium { border-left: 3px solid var(--warn); }
+.probe.band-low    { border-left: 3px solid var(--ok); }
+
+.badge.low { color: var(--ok); border-color: var(--ok); background: #10281a; }
+
+.bidder-meta { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.bidder-meta .amount { font-family: var(--mono); font-size: .85rem; color: var(--muted); }
+
+.flags .flag-title { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+.sev {
+  font-size: .66rem; text-transform: uppercase; letter-spacing: .05em;
+  font-weight: 700; padding: .05rem .4rem; border-radius: 999px; border: 1px solid;
+}
+.sev-high   { color: var(--bad);  border-color: var(--bad); }
+.sev-medium { color: var(--warn); border-color: var(--warn); }
+.sev-low    { color: var(--accent); border-color: var(--accent); }
+
+.flag-detail.linked { color: var(--accent); font-family: var(--mono); font-size: .78rem; }
+.rule-code { display: inline-block; margin-top: .35rem; font-size: .7rem; color: var(--muted); }
+
 /* ---------- probes ---------- */
 /* minmax(0, 1fr), not 1fr: a grid track defaults to min-content width, and the
    long SQL statements inside would otherwise force the whole page wider than

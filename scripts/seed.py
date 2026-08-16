@@ -30,7 +30,16 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.crypto import fingerprint
 from app.database import Base, SessionLocal, engine, init_db
-from app.models import AuditLog, Company, CompanyStatus, Director, Role, User
+from app.models import (
+    AuditLog,
+    BlacklistEntry,
+    BlacklistKind,
+    Company,
+    CompanyStatus,
+    Director,
+    Role,
+    User,
+)
 from app.security import hash_password
 from app.validation import normalise_name
 
@@ -113,6 +122,13 @@ PEOPLE = {
         "din": "09556677",
         "residential_address": "18 Model Town, Ludhiana 141002",
         "pan_last4": "3067",
+    },
+    # Sits on the debarment register (by fingerprint - see BLACKLIST).
+    "tainted": {
+        "full_name": "Suresh Menon",
+        "din": "01445599",
+        "residential_address": "6 Palm Grove, Vashi, Navi Mumbai 400703",
+        "pan_last4": "7712",
     },
 }
 
@@ -304,7 +320,117 @@ COMPANIES: list[dict] = [
         "last_filing_date": None,
         "directors": [("nominee", 35, False), ("harpreet", 30, False)],
     },
+    # ----------------------------------------------------------------------
+    # The planted bid-rigging ring. Each of these exists to make one screening
+    # rule fire visibly, and together they form a plausible cartel bidding on
+    # a single tender. See DEMO_TENDER below.
+    # ----------------------------------------------------------------------
+    {
+        # RULE: duplicate registration number (shares GSTIN with Greystone)
+        # RULE: registrant/director mismatch (filed by someone not on the board)
+        # RULE: shell director pattern (shares the nominee with Pinnacle)
+        "cin": "U45203DL2025PTC556001",
+        "name": "Silverline Roadways Private Limited",
+        "status": CompanyStatus.ACTIVE,
+        "incorporation_date": d(70),          # RULE: registered < 90 days ago
+        "registered_state": "Delhi",
+        "registered_address": "204 Aggarwal Chamber, Netaji Subhash Place, Delhi 110034",
+        "authorised_capital": 500_000,
+        "paid_up_capital": 50_000,
+        "last_filing_date": None,
+        "registrant_name": "Mohit Bansal",    # not a director of this company
+        "registration_number": "07AABCS4321Q1ZV",
+        "directors": [("nominee", 65, False)],
+    },
+    {
+        # RULE: duplicate registration number (same GSTIN as Silverline)
+        # RULE: shared registered address with Silverline (same suite)
+        "cin": "U45203DL2025PTC556002",
+        "name": "Greystone Contractors Private Limited",
+        "status": CompanyStatus.ACTIVE,
+        "incorporation_date": d(300),
+        "registered_state": "Delhi",
+        "registered_address": "204 Aggarwal Chamber, Netaji Subhash Place, Delhi 110034",
+        "authorised_capital": 500_000,
+        "paid_up_capital": 120_000,
+        "last_filing_date": d(210),
+        "registrant_name": "Mohit Bansal",
+        "registration_number": "07AABCS4321Q1ZV",
+        "directors": [("harpreet", 280, False)],
+    },
+    {
+        # RULE: blacklisted director sits on this board (see BLACKLIST)
+        # RULE: shell director pattern (shares the nominee with Silverline)
+        "cin": "U45400DL2024PTC556003",
+        "name": "Pinnacle Earthmovers Private Limited",
+        "status": CompanyStatus.ACTIVE,
+        "incorporation_date": d(600),
+        "registered_state": "Delhi",
+        "registered_address": "11 Kirti Nagar Industrial Area, Delhi 110015",
+        "authorised_capital": 1_000_000,
+        "paid_up_capital": 90_000,
+        "last_filing_date": d(240),
+        "registrant_name": "Ramesh Kulkarni",
+        "registration_number": "07AACPE9911L1ZK",
+        "directors": [("nominee", 590, False), ("tainted", 400, False)],
+    },
 ]
+
+
+# --------------------------------------------------------------------------
+# Debarment register.
+#
+# Directors are listed by keyed DIN fingerprint, never by name or DIN - the
+# blacklist itself therefore contains no personal data.
+# --------------------------------------------------------------------------
+BLACKLIST: list[dict] = [
+    {
+        "kind": BlacklistKind.ENTITY,
+        "cin": "U74999MH2020PTC340118",   # Ironclad Facility Management
+        "display_name": "Ironclad Facility Management Private Limited",
+        "authority": "National Highways Authority of India",
+        "reason": (
+            "Debarred for three years for submitting forged experience "
+            "certificates on tender NHAI/2024/117."
+        ),
+        "listed_on": d(550),
+        "expires_on": d(-545),            # still running
+    },
+    {
+        "kind": BlacklistKind.DIRECTOR,
+        "person": "tainted",              # matched by fingerprint, not by name
+        "authority": "Ministry of Corporate Affairs",
+        "reason": (
+            "Individual disqualified under s.164(2) following non-filing "
+            "across multiple entities."
+        ),
+        "listed_on": d(400),
+        "expires_on": d(-330),
+    },
+    {
+        "kind": BlacklistKind.ENTITY,
+        "cin": "U45500RJ2016PTC055901",   # Aravalli Stoneworks (struck off)
+        "display_name": "Aravalli Stoneworks Private Limited",
+        "authority": "State Public Works Department, Rajasthan",
+        "reason": "Debarment following abandonment of contract PWD/RJ/2021/44.",
+        "listed_on": d(900),
+        "expires_on": d(200),             # EXPIRED - must NOT fire
+    },
+]
+
+
+# A ready-made tender for the demo: the three ring members plus one legitimate
+# bidder, with amounts that reproduce a classic cover-bidding pattern.
+DEMO_TENDER = {
+    "tender_ref": "NHAI/2026/117",
+    "estimated_value": 50_000_000,
+    "bids": [
+        {"company": "Silverline Roadways Private Limited", "amount": 33_500_000},
+        {"company": "Greystone Contractors Private Limited", "amount": 34_000_000},
+        {"company": "Pinnacle Earthmovers Private Limited", "amount": 34_200_000},
+        {"company": "Deccan Highways and Bridges Limited", "amount": 47_800_000},
+    ],
+}
 
 
 # --------------------------------------------------------------------------
@@ -356,6 +482,9 @@ def seed_companies(db: Session) -> None:
         if db.query(Company).filter_by(cin=cin).first():
             print(f"  = {cin} already present")
             continue
+        registrant = spec.get("registrant_name") or (
+            PEOPLE[spec["directors"][0][0]]["full_name"] if spec["directors"] else None
+        )
         company = Company(
             cin=cin,
             name=spec["name"],
@@ -369,6 +498,16 @@ def seed_companies(db: Session) -> None:
             last_filing_date=spec["last_filing_date"],
             is_blacklisted=spec.get("is_blacklisted", False),
             blacklist_reason=spec.get("blacklist_reason"),
+            # Legitimate companies get a registration number derived from their
+            # CIN, so every one of them is distinct and only the planted pair
+            # collides. Same idea for the registrant: default it to the first
+            # director's name, so a mismatch is something we planted rather
+            # than an artefact of missing data.
+            registration_number=spec.get(
+                "registration_number", f"REG{cin[8:12]}{cin[-8:]}"
+            ),
+            registrant_name=registrant,
+            registrant_fingerprint=fingerprint(registrant) if registrant else None,
         )
         for person_key, appointed_days, disqualified in spec["directors"]:
             person = PEOPLE[person_key]
@@ -381,6 +520,7 @@ def seed_companies(db: Session) -> None:
                     # Computed from the plaintext DIN once, here; the plaintext
                     # itself is encrypted on the way into the column.
                     din_fingerprint=fingerprint(person["din"]),
+                    name_fingerprint=fingerprint(person["full_name"]),
                     appointed_on=d(appointed_days),
                     is_disqualified=disqualified,
                 )
@@ -390,10 +530,54 @@ def seed_companies(db: Session) -> None:
     db.commit()
 
 
+def seed_blacklist(db: Session) -> None:
+    """Populate the debarment register.
+
+    Entity entries key on CIN; director entries key on the keyed DIN
+    fingerprint, so no name or DIN is ever written to this table.
+    """
+    for spec in BLACKLIST:
+        if spec["kind"] is BlacklistKind.ENTITY:
+            subject = align_cin_year(
+                spec["cin"],
+                next(
+                    c["incorporation_date"]
+                    for c in COMPANIES
+                    if c["cin"] == spec["cin"]
+                ),
+            )
+            label = spec["display_name"]
+        else:
+            subject = fingerprint(PEOPLE[spec["person"]]["din"])
+            label = None  # never store the person's name here
+
+        if db.query(BlacklistEntry).filter_by(
+            kind=spec["kind"], subject=subject
+        ).first():
+            print(f"  = blacklist {spec['kind'].value} {subject[:16]} already present")
+            continue
+
+        db.add(
+            BlacklistEntry(
+                kind=spec["kind"],
+                subject=subject,
+                display_name=label,
+                authority=spec["authority"],
+                reason=spec["reason"],
+                listed_on=spec["listed_on"],
+                expires_on=spec["expires_on"],
+            )
+        )
+        status = "expired" if spec["expires_on"] and spec["expires_on"] < TODAY else "active"
+        print(f"  + blacklist {spec['kind'].value}: {label or subject[:16]} ({status})")
+    db.commit()
+
+
 def reset(db: Session) -> None:
     print("  ! dropping existing rows")
     db.execute(delete(Director))
     db.execute(delete(Company))
+    db.execute(delete(BlacklistEntry))
     db.execute(delete(AuditLog))
     db.execute(delete(User))
     db.commit()
@@ -417,6 +601,7 @@ def main() -> None:
             reset(db)
         seed_users(db, settings.is_production)
         seed_companies(db)
+        seed_blacklist(db)
 
     print("\nDone.")
     if not settings.is_production:

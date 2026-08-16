@@ -26,6 +26,7 @@ COMPANY_VIEW = "company.view"
 PII_ACCESS = "director.pii.access"
 PII_DENIED = "director.pii.denied"
 INPUT_REJECTED = "input.rejected"
+BID_SCREEN = "bid.screen"
 INJECTION_DEMO = "demo.injection"
 
 

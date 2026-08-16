@@ -23,7 +23,7 @@ from app import __version__
 from app.config import get_settings
 from app.database import init_db
 from app.limiter import limiter
-from app.routers import audit_log, auth, companies, demo
+from app.routers import audit_log, auth, companies, demo, screen
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -151,6 +151,7 @@ async def database_handler(request: Request, exc: SQLAlchemyError):
 app.include_router(auth.router)
 app.include_router(companies.router)
 app.include_router(audit_log.router)
+app.include_router(screen.router)
 app.include_router(demo.router)
 
 

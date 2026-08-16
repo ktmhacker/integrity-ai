@@ -42,6 +42,7 @@ def _database():
     with SessionLocal() as db:
         seed.seed_users(db, production=False)
         seed.seed_companies(db)
+        seed.seed_blacklist(db)
     yield
     Base.metadata.drop_all(bind=engine)
 

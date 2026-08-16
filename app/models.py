@@ -45,6 +45,44 @@ class CompanyStatus(str, enum.Enum):
     AMALGAMATED = "Amalgamated"
 
 
+class BlacklistKind(str, enum.Enum):
+    """What a debarment entry points at."""
+
+    ENTITY = "entity"      # subject is a CIN
+    DIRECTOR = "director"  # subject is a keyed DIN fingerprint, never a DIN
+
+
+class BlacklistEntry(Base):
+    """The debarment register - companies and individuals barred from bidding.
+
+    Note what is *not* in this table: no director names, no DINs, no addresses.
+    A blacklisted individual is stored as the same keyed HMAC fingerprint used
+    elsewhere, so the register can be matched against a bidder's board without
+    decrypting anything, and leaking this table leaks no personal data.
+    """
+
+    __tablename__ = "blacklist"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[BlacklistKind] = mapped_column(Enum(BlacklistKind), index=True)
+    # CIN for an entity; din_fingerprint for a director.
+    subject: Mapped[str] = mapped_column(String(64), index=True)
+    # Company name for entities. Deliberately NULL for directors - a name here
+    # would put PII back into a table that is otherwise free of it.
+    display_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    authority: Mapped[str] = mapped_column(String(120))
+    reason: Mapped[str] = mapped_column(String(400))
+    listed_on: Mapped[dt.date] = mapped_column(Date)
+    # NULL means an open-ended debarment.
+    expires_on: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+
+    def is_active(self, today: dt.date | None = None) -> bool:
+        today = today or dt.date.today()
+        return self.listed_on <= today and (
+            self.expires_on is None or self.expires_on >= today
+        )
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -85,6 +123,23 @@ class Company(Base):
     is_blacklisted: Mapped[bool] = mapped_column(Boolean, default=False)
     blacklist_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
 
+    # The individual who filed the incorporation. Comparing this against the
+    # actual board catches paperwork filed by someone who then vanishes from
+    # the company - a registrant/director mismatch.
+    registrant_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Keyed HMAC of registrant_name, compared against Director.name_fingerprint.
+    # Lets the screening engine detect a registrant who is not on the board
+    # without decrypting a single director record - screening is available to
+    # analysts, who are not permitted to see PII at all.
+    registrant_fingerprint: Mapped[str | None] = mapped_column(
+        String(64), index=True, nullable=True
+    )
+    # Tax/registration number (GSTIN-style). Deliberately NOT unique: the same
+    # number appearing on several entities is the fraud signal we screen for.
+    registration_number: Mapped[str | None] = mapped_column(
+        String(32), index=True, nullable=True
+    )
+
     directors: Mapped[list[Director]] = relationship(
         back_populates="company", cascade="all, delete-orphan", lazy="selectin"
     )
@@ -110,6 +165,9 @@ class Director(Base):
     # Keyed HMAC of the DIN. Lets us count how many companies a director sits
     # on without decrypting a single row.
     din_fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    # Keyed HMAC of full_name, for the registrant-mismatch rule. Same reasoning
+    # as din_fingerprint: matchable, not reversible, never decrypted.
+    name_fingerprint: Mapped[str] = mapped_column(String(64), index=True)
 
     nationality: Mapped[str] = mapped_column(String(64), default="Indian")
     appointed_on: Mapped[dt.date] = mapped_column(Date)

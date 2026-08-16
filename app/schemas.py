@@ -9,9 +9,10 @@ from __future__ import annotations
 
 import datetime as dt
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models import CompanyStatus, Role
+from app.services.bid_fraud import MAX_BIDS
 from app.validation import (
     MAX_NAME_LENGTH,
     MIN_NAME_LENGTH,
@@ -62,6 +63,106 @@ class LoginRequest(BaseModel):
 
     username: str = Field(..., min_length=3, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     password: str = Field(..., min_length=8, max_length=256)
+
+
+class BidInput(BaseModel):
+    """One bidder on a tender."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cin: str = Field(..., examples=["U45203DL2026PTC556001"])
+    # gt=0 rejects zero and negatives; allow_inf_nan=False rejects Infinity and
+    # NaN, which JSON permits and which would otherwise poison every ratio the
+    # scoring engine computes.
+    amount: float | None = Field(
+        None, gt=0, le=1e15, allow_inf_nan=False, description="Bid amount in INR"
+    )
+
+    @field_validator("cin")
+    @classmethod
+    def _check(cls, v: str) -> str:
+        result = validate_cin(v)
+        if not result.accepted:
+            raise ValueError(result.reason)
+        return result.value
+
+
+class ScreenRequest(BaseModel):
+    """Screen a single company, or a whole tender.
+
+    Supplying `cin` screens one bidder. Supplying `bids` screens a tender and
+    additionally runs the cross-bidder rules, which are the ones that detect
+    collusion - invisible when bidders are examined one at a time.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    cin: str | None = Field(None, description="Screen a single company")
+    tender_ref: str | None = Field(
+        None, max_length=64, pattern=r"^[A-Za-z0-9/\-_. ]+$"
+    )
+    estimated_value: float | None = Field(
+        None, gt=0, le=1e15, allow_inf_nan=False, description="Engineer's estimate, INR"
+    )
+    # Capped: each bidder costs a company lookup plus its directors, so an
+    # unbounded list is a denial-of-service vector.
+    bids: list[BidInput] | None = Field(None, max_length=MAX_BIDS)
+
+    @field_validator("cin")
+    @classmethod
+    def _check_cin(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        result = validate_cin(v)
+        if not result.accepted:
+            raise ValueError(result.reason)
+        return result.value
+
+    @model_validator(mode="after")
+    def _exactly_one_shape(self) -> ScreenRequest:
+        if bool(self.cin) == bool(self.bids):
+            raise ValueError("provide exactly one of 'cin' or 'bids'")
+        if self.bids is not None:
+            seen = {b.cin for b in self.bids}
+            if len(seen) != len(self.bids):
+                raise ValueError("duplicate CIN in bids")
+        return self
+
+    def as_bid_list(self) -> list[dict]:
+        if self.bids is not None:
+            return [{"cin": b.cin, "amount": b.amount} for b in self.bids]
+        return [{"cin": self.cin, "amount": None}]
+
+
+class ScreenReason(BaseModel):
+    code: str
+    severity: str
+    title: str
+    detail: str
+    bidders: list[str] = []
+
+
+class BidderResult(BaseModel):
+    cin: str
+    name: str | None
+    amount: float | None
+    in_registry: bool
+    score: int
+    band: str
+    reasons: list[ScreenReason]
+
+
+class ScreenResponse(BaseModel):
+    """Score + band + reasons, per the brief - never a bare score."""
+
+    tender_ref: str | None
+    estimated_value: float | None
+    screened_at: dt.datetime
+    score: int
+    band: str
+    summary: str
+    tender_reasons: list[ScreenReason]
+    bidders: list[BidderResult]
 
 
 class InjectionProbeRequest(BaseModel):

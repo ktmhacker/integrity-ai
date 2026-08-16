@@ -1,9 +1,14 @@
-# Integrity AI — Procurement Fraud Verification
+# Integrity AI — Bid-Fraud Detection
 
-A working web application for a government procurement officer: before a public
-contract is awarded, look the bidding company up in the companies registry,
-check its directors, and see the fraud indicators that would otherwise take an
-hour of manual cross-referencing.
+A working web application that screens the bidders on a public tender for
+fraud before the contract is awarded. It scores each bidder against explainable
+rules, and - the part a per-company check cannot do - compares the bidders
+against **each other** to expose cartels: rival firms sharing a director, a
+registered address, or a registration number, and losing bids clustered just
+above the winner.
+
+Every verdict comes with the reasons that produced it. Never a bare score: a
+bid rejection has to be justifiable to the bidder.
 
 Built for **Code for Communities 2026**, problem statement *Vortex (208)*.
 
@@ -19,6 +24,7 @@ running, not just described.
 
 - [Quick start](#quick-start)
 - [The 60-second walkthrough](#the-60-second-walkthrough)
+- [Screening rules](#screening-rules)
 - [Security controls](#security-controls)
 - [Architecture](#architecture)
 - [Threat model (STRIDE)](#threat-model-stride)
@@ -125,6 +131,24 @@ before submission day.
 
 This is the demo path, and every step is a real request against real data.
 
+**0. Catch the cartel.** Sign in as `analyst.iyer`, open **Screen a tender**,
+press *Load seeded demo tender*, then *Run screening*. Four bidders on tender
+NHAI/2026/117 come back **High risk - 100**, with three findings no
+per-company check could produce:
+
+- two "competing" bidders share a director;
+- two are registered at the same suite in Netaji Subhash Place;
+- two losing bids sit within 0.6% of each other and 1.5% above the winner.
+
+The fourth bidder, Deccan Highways, comes back **Low - 0**: no adverse
+findings. That contrast is the point - a tool that flags everything teaches an
+officer to ignore it.
+
+Note who is signed in. **Analysts can run this**, because the engine matches on
+keyed fingerprints and never decrypts a single director record to reach its
+verdict. Screening for cartels does not require - and does not grant - access
+to anyone's personal data.
+
 **1. Injection, made visible.** Open the **Security demo** tab (no login
 required) and press *Run the full probe suite*. Five payloads — including
 `'; DROP TABLE companies;--` — go through the same validator and the same query
@@ -161,6 +185,57 @@ personal data itself.
 
 ---
 
+## Screening rules
+
+Rules, not machine learning. Each is a documented threshold in
+`app/services/bid_fraud.py`, and each finding carries the sentence that
+justifies it.
+
+### Entity rules - run against one bidder
+
+| Code | Weight | Fires when |
+|------|--------|-----------|
+| `BLACKLISTED_ENTITY` | high | The company is on the debarment register |
+| `BLACKLISTED_DIRECTOR` | high | A sitting director is on the register |
+| `SHELL_DIRECTOR_PATTERN` | high | A director sits on 4+ entities |
+| `DUPLICATE_REGISTRATION` | high | Its registration number appears on another entity |
+| `RECENT_REGISTRATION` | medium | Incorporated less than 90 days ago |
+| `REGISTRANT_MISMATCH` | medium | Whoever filed the incorporation is not on the board |
+| `UNKNOWN_BIDDER` | high | The CIN is not in the registry at all |
+
+### Tender rules - only visible across bidders
+
+| Code | Weight | Fires when |
+|------|--------|-----------|
+| `COLLUSION_SHARED_DIRECTOR` | high | Rival bidders share a director |
+| `COLLUSION_SHARED_ADDRESS` | high | Rival bidders share a registered address |
+| `COVER_BIDDING` | high | 2+ losing bids cluster within 2% above the winner |
+| `ABNORMALLY_LOW_BID` | high | A bid falls below 70% of the estimate |
+| `CAPACITY_MISMATCH` | medium | A bid exceeds 10x the bidder's paid-up capital |
+| `SINGLE_BIDDER` | medium | Only one bid was received |
+
+**Scoring.** Weights are additive, capped at 100. A single high-severity
+finding forces the High band on its own - debarment is disqualifying whether or
+not anything else is wrong, and averaging it into a total would under-report
+exactly the cases that matter most.
+
+**Thresholds are calibrated, not guessed.** The shell-director threshold is
+four entities rather than three because three flagged Deccan Highways, a
+legitimate seventeen-year-old firm whose experienced director sits on three
+boards. A false positive on the one company that exists to demonstrate a clean
+result would make every screen look alarming.
+
+### The debarment register contains no personal data
+
+`blacklist` holds entity entries keyed by CIN and director entries keyed by the
+same **keyed HMAC fingerprint** used elsewhere - never a name, never a DIN, and
+`display_name` is deliberately NULL for individuals. A leaked debarment
+register therefore leaks no identities, and the register can still be matched
+against a bidder's board without decrypting anything.
+
+Entries carry `listed_on` and `expires_on`, and lapsed debarments stop counting
+- a spent sanction must not keep penalising a company forever.
+
 ## Security controls
 
 | # | Control | Threat addressed | Where |
@@ -175,6 +250,8 @@ personal data itself.
 | 8 | Security headers (CSP, HSTS, nosniff, frame-deny) | XSS, clickjacking, protocol downgrade | `app/main.py` |
 | 9 | Generic error responses, verbose server-side logs | Information disclosure, injection oracles | `app/main.py` |
 | 10 | HTTPS in transit | **OWASP A02 — transport** | Render edge, `render.yaml` |
+| 11 | Screening matches on fingerprints, never decrypting PII | Least privilege — analysts screen cartels without PII access | `app/services/bid_fraud.py` |
+| 12 | Bid list capped, amounts bounded, NaN/Infinity rejected | DoS and numeric poisoning on the new endpoint | `app/schemas.py` |
 
 ### 1 & 2 — the input path
 
@@ -329,6 +406,9 @@ returned. Failure at any step returns before the next one runs.
 | **I**nfo disclosure | Credential stuffing enumerates valid usernames | Identical status, body and near-identical timing for "no such user" and "wrong password" | — |
 | **D**enial of service | Scraping the registry or hammering login | slowapi rate limits per client IP; result sets capped at 25; input capped at 120 characters | In-memory limiter state; resets on restart and is per-instance, not shared. |
 | **E**levation of privilege | Analyst reads director PII | Role checked server-side by a FastAPI dependency; the frontend's disabled button is cosmetic only | — |
+| **D**enial of service | Oversized bid list on `POST /screen` fans out into unbounded queries | Bid list capped at 20; every lookup batched so query count is flat in bidder count, guarded by `test_query_count_does_not_grow_with_bidder_count` | In-memory rate-limit state, as above. |
+| **T**ampering | Crafted numeric input poisons the scoring engine | Amounts bounded `gt=0, le=1e15` with `allow_inf_nan=False`; JSON `NaN`/`Infinity` rejected before any ratio is computed | — |
+| **I**nfo disclosure | Screening findings name a shared director, leaking PII to an analyst | Findings name companies only; matching is on keyed fingerprints and the engine loads fingerprint *columns*, never `Director` objects, so no PII is decrypted. Enforced by a test that makes `decrypt` raise and screens anyway | An officer can still decrypt via the separate, audited PII endpoint - by design. |
 | **E**levation of privilege | Container escape reaches the host as root | Container runs as unprivileged UID 10001; database port not published to the host | — |
 
 ---
@@ -341,6 +421,7 @@ Interactive documentation at `/docs`.
 |--------|------|------|---------|
 | `POST` | `/api/auth/login` | — | Exchange credentials for a JWT (5/min) |
 | `GET` | `/api/auth/me` | any role | Current identity |
+| `POST` | `/api/screen` | any role | **Screen a bidder or a whole tender** — score, band, reasons (30/min) |
 | `GET` | `/api/companies/search?q=` | any role | Name search (30/min) |
 | `GET` | `/api/companies/{cin}` | any role | Detail + risk assessment, directors redacted |
 | `GET` | `/api/companies/{cin}/directors` | **officer** | Decrypted PII — audit-logged |
@@ -363,7 +444,7 @@ curl -s -X POST http://127.0.0.1:8000/api/demo/injection \
 ## Tests
 
 ```bash
-pytest                      # 124 tests
+pytest                      # 179 tests
 bandit -r app scripts -ll   # SAST
 pip-audit -r requirements.txt --strict
 ```
@@ -381,6 +462,7 @@ The load-bearing tests:
 | `test_audit.py` | PII access writes a row naming user, target and time — and no audit row anywhere contains a director's name, DIN or address, or an attempted password. |
 | `test_validation.py` | Real company names (including `O'Brien`, `M/s.`, `&`, `(India)`) are accepted; payloads, control characters and oversized input are rejected with the specific rule named. |
 | `test_hardening.py` | Rate limits fire; CSP has no `unsafe-inline`; errors carry no stack traces; unexpected JSON fields are rejected. |
+| `test_bid_fraud.py` | Every screening rule fires on the company planted for it, and does **not** fire on the clean control. Expired debarments stop counting. The blacklist holds no personal data. Screening survives with `decrypt` monkeypatched to raise — proving no PII is touched. Query count is flat in bidder count. |
 | `test_risk.py` | Each fraud heuristic fires on the record it should, and a single high-severity finding forces a high band. |
 
 ---
@@ -425,7 +507,13 @@ threat model.
   deployment wants Alembic.
 - **`FERNET_KEY` has no rotation procedure.** Rotating it requires a re-encrypt
   pass over the `directors` table; `MultiFernet` is the standard route.
-- **The risk heuristics are indicators, not verdicts.** They are deliberately
+- **The screening rules are indicators, not verdicts.** A shared address may
+  be a serviced office; a shared director may be legitimate. The tool surfaces
+  tenders for human review and documents why - it does not disqualify anyone.
+- **Cover-bidding detection needs at least three bids** and assumes the losers
+  cluster. A two-firm cartel, or one that spreads its cover bids deliberately,
+  will not trip that rule.
+- **The company-level risk heuristics are indicators, not verdicts.** They are deliberately
   simple, explainable rules — a bid rejection has to be justifiable to the
   bidder — and they surface companies for human review rather than deciding
   anything.
@@ -449,14 +537,17 @@ app/
   limiter.py           slowapi rate limiter
   services/
     registry.py        LAYER 2 - every query, parameterised
-    risk.py            the seven fraud heuristics
+    bid_fraud.py       the screening engine - entity + tender rules
+    risk.py            the seven company-level heuristics (verify view)
   routers/
     auth.py            login, me
     companies.py       search, detail, directors (PII)
     audit_log.py       audit trail
+    screen.py          POST /api/screen - bid-fraud screening
     demo.py            injection + encryption-at-rest demonstrations
   static/              index.html, app.js, styles.css - no build step
 scripts/
-  seed.py              15 stub companies, 9 directors, 3 users
-tests/                 124 tests, security claims first
+  seed.py              18 stub companies (incl. a planted cartel),
+                       10 directors, 3 debarments, 3 users
+tests/                 179 tests, security claims first
 ```

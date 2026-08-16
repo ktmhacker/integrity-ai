@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Integrity AI — Procurement Verification</title>
+  <title>Integrity AI — Bid-Fraud Detection</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='13' font-size='13'>🛡️</text></svg>">
 </head>
@@ -13,7 +13,7 @@
     <span class="mark" aria-hidden="true">◈</span>
     <div>
       <h1>Integrity AI</h1>
-      <p>Procurement fraud verification</p>
+      <p>Bid-fraud detection</p>
     </div>
   </div>
   <div class="session">
@@ -23,7 +23,8 @@
 </header>
 
 <nav class="tabs" role="tablist">
-  <button class="tab active" data-view="verify" role="tab">Verify a bidder</button>
+  <button class="tab active" data-view="screen" role="tab">Screen a tender</button>
+  <button class="tab" data-view="verify" role="tab">Verify a bidder</button>
   <button class="tab" data-view="security" role="tab">Security demo</button>
   <button class="tab" data-view="audit" role="tab">Audit trail</button>
 </nav>
@@ -55,6 +56,47 @@
       </ul>
       <p class="muted">Passwords are set at seed time; see the README.</p>
     </details>
+  </section>
+
+  <!-- ================= SCREEN A TENDER ================= -->
+  <section id="view-screen" class="view" hidden>
+    <div class="card">
+      <h2>Screen a tender for bid fraud</h2>
+      <p class="muted">
+        Enter every bidder on the tender. Screening each bidder alone finds
+        shell companies and debarments; comparing them against each other is
+        what exposes a cartel.
+      </p>
+
+      <form id="screen-form" autocomplete="off">
+        <div class="grid-2">
+          <div>
+            <label for="tender-ref">Tender reference</label>
+            <input id="tender-ref" type="text" value="NHAI/2026/117"
+                   placeholder="NHAI/2026/117">
+          </div>
+          <div>
+            <label for="estimated-value">Engineer's estimate (INR)</label>
+            <input id="estimated-value" type="number" min="1" step="1"
+                   value="50000000">
+          </div>
+        </div>
+
+        <label>Bidders</label>
+        <div id="bid-rows"></div>
+
+        <div class="button-row">
+          <button type="button" id="add-bid" class="ghost">+ Add bidder</button>
+          <button type="button" id="load-demo" class="ghost">Load seeded demo tender</button>
+          <button type="submit" class="primary">Run screening</button>
+        </div>
+      </form>
+
+      <p id="screen-status" class="muted"></p>
+      <div id="screen-violations" class="violations" hidden></div>
+    </div>
+
+    <div id="screen-results" class="card" hidden></div>
   </section>
 
   <!-- ================= VERIFY ================= -->

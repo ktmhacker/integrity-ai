@@ -97,7 +97,7 @@ function showView(name) {
 
 /* Views that need a session. The security demo deliberately does not - it is
  * the opener, and it exposes nothing but ciphertext and rejected payloads. */
-const AUTHENTICATED_VIEWS = ['verify', 'audit'];
+const AUTHENTICATED_VIEWS = ['screen', 'verify', 'audit'];
 
 function applySession(targetView) {
   const signedIn = Boolean(token);
@@ -113,7 +113,7 @@ function applySession(targetView) {
     tab.disabled = !signedIn && AUTHENTICATED_VIEWS.includes(tab.dataset.view);
   });
 
-  showView(targetView || (signedIn ? 'verify' : 'security'));
+  showView(targetView || (signedIn ? 'screen' : 'security'));
 }
 
 /* ------------------------------------------------------------------ login */
@@ -134,7 +134,7 @@ $('login-form').addEventListener('submit', async (event) => {
     token = result.access_token;
     session = { username: result.username, role: result.role };
     $('password').value = '';
-    applySession('verify');
+    applySession('screen');
   } catch (error) {
     errorBox.textContent =
       error.status === 429
@@ -155,6 +155,199 @@ $('signout').addEventListener('click', () => {
 document.querySelectorAll('.tab').forEach((tab) => {
   tab.addEventListener('click', () => showView(tab.dataset.view));
 });
+
+/* ------------------------------------------------------- tender screening */
+
+/* The seeded cartel, by company name. Names are stable; CINs encode the
+ * incorporation year and are derived at seed time, so they are resolved
+ * through the search API rather than hardcoded here. */
+const DEMO_TENDER = {
+  ref: 'NHAI/2026/117',
+  estimate: 50000000,
+  bids: [
+    { name: 'Silverline Roadways', amount: 33500000 },
+    { name: 'Greystone Contractors', amount: 34000000 },
+    { name: 'Pinnacle Earthmovers', amount: 34200000 },
+    { name: 'Deccan Highways', amount: 47800000 },
+  ],
+};
+
+function addBidRow(cin = '', amount = '') {
+  const row = el('div', 'bid-row');
+
+  const cinInput = el('input');
+  cinInput.type = 'text';
+  cinInput.placeholder = 'CIN, e.g. U45203DL2026PTC556001';
+  cinInput.setAttribute('aria-label', 'Bidder CIN');
+  cinInput.value = cin;
+  cinInput.dataset.role = 'cin';
+
+  const amountInput = el('input');
+  amountInput.type = 'number';
+  amountInput.min = '1';
+  amountInput.placeholder = 'Bid amount (INR)';
+  amountInput.setAttribute('aria-label', 'Bid amount');
+  amountInput.value = amount;
+  amountInput.dataset.role = 'amount';
+
+  const remove = el('button', 'ghost', '×');
+  remove.type = 'button';
+  remove.title = 'Remove bidder';
+  remove.addEventListener('click', () => row.remove());
+
+  row.append(cinInput, amountInput, remove);
+  $('bid-rows').appendChild(row);
+  return row;
+}
+
+$('add-bid').addEventListener('click', () => addBidRow());
+
+$('load-demo').addEventListener('click', async () => {
+  const status = $('screen-status');
+  status.textContent = 'Resolving seeded bidders…';
+  try {
+    const resolved = await Promise.all(
+      DEMO_TENDER.bids.map(async (bid) => {
+        const data = await api(
+          `/api/companies/search?q=${encodeURIComponent(bid.name)}`
+        );
+        return { cin: data.results.length ? data.results[0].cin : '', amount: bid.amount };
+      })
+    );
+    $('tender-ref').value = DEMO_TENDER.ref;
+    $('estimated-value').value = DEMO_TENDER.estimate;
+    clear($('bid-rows'));
+    resolved.forEach((bid) => addBidRow(bid.cin, bid.amount));
+    status.textContent = `Loaded ${resolved.length} seeded bidders. Press “Run screening”.`;
+  } catch (error) {
+    status.textContent = '';
+    renderViolations($('screen-violations'), error);
+  }
+});
+
+$('screen-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const status = $('screen-status');
+  const violationBox = $('screen-violations');
+  violationBox.hidden = true;
+  $('screen-results').hidden = true;
+
+  const bids = [];
+  $('bid-rows').querySelectorAll('.bid-row').forEach((row) => {
+    const cin = row.querySelector('[data-role=cin]').value.trim();
+    const amount = row.querySelector('[data-role=amount]').value.trim();
+    if (cin) {
+      const bid = { cin };
+      if (amount) bid.amount = Number(amount);
+      bids.push(bid);
+    }
+  });
+
+  if (bids.length === 0) {
+    status.textContent = '';
+    renderViolations(violationBox, {
+      payload: { detail: { message: 'Add at least one bidder with a CIN.' } },
+    });
+    return;
+  }
+
+  const body = { bids };
+  const ref = $('tender-ref').value.trim();
+  const estimate = $('estimated-value').value.trim();
+  if (ref) body.tender_ref = ref;
+  if (estimate) body.estimated_value = Number(estimate);
+
+  status.textContent = 'Screening…';
+  try {
+    const result = await api('/api/screen', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+    status.textContent = '';
+    renderScreenResults(result);
+  } catch (error) {
+    status.textContent = '';
+    renderViolations(violationBox, error);
+  }
+});
+
+function reasonList(reasons) {
+  const list = el('ul', 'flags');
+  reasons.forEach((reason) => {
+    const item = el('li', reason.severity);
+    const head = el('div', 'flag-title');
+    head.append(
+      el('span', null, reason.title),
+      el('span', `sev sev-${reason.severity}`, reason.severity)
+    );
+    item.append(head, el('div', 'flag-detail', reason.detail));
+    if (reason.bidders && reason.bidders.length > 1) {
+      item.appendChild(
+        el('div', 'flag-detail linked', `Linked bidders: ${reason.bidders.join(', ')}`)
+      );
+    }
+    item.appendChild(el('code', 'rule-code', reason.code));
+    list.appendChild(item);
+  });
+  return list;
+}
+
+function renderScreenResults(result) {
+  const panel = $('screen-results');
+  clear(panel);
+  panel.hidden = false;
+
+  const head = el('div', 'detail-head');
+  const title = el('div');
+  title.append(
+    el('h2', null, result.tender_ref ? `Tender ${result.tender_ref}` : 'Screening result'),
+    el('div', 'muted', result.summary)
+  );
+  head.append(
+    title,
+    el('span', `badge ${result.band.toLowerCase()}`, `${result.band} risk · ${result.score}`)
+  );
+  panel.appendChild(head);
+
+  if (result.tender_reasons.length) {
+    panel.appendChild(el('h3', null, 'Cross-bidder findings'));
+    panel.appendChild(el('p', 'muted',
+      'These are only visible when bidders are compared with each other — the ' +
+      'signals a per-company check cannot see.'));
+    panel.appendChild(reasonList(result.tender_reasons));
+  }
+
+  panel.appendChild(el('h3', null, 'Bidders'));
+  result.bidders.forEach((bidder) => {
+    const card = el('div', `probe band-${bidder.band.toLowerCase()}`);
+    const row = el('div', 'detail-head');
+    const left = el('div');
+    left.append(
+      el('div', 'name', bidder.name || 'Not in registry'),
+      el('div', 'cin', bidder.cin)
+    );
+    const right = el('div', 'bidder-meta');
+    if (bidder.amount !== null && bidder.amount !== undefined) {
+      right.appendChild(el('div', 'amount', money(bidder.amount)));
+    }
+    right.appendChild(
+      el('span', `badge ${bidder.band.toLowerCase()}`, `${bidder.band} · ${bidder.score}`)
+    );
+    row.append(left, right);
+    card.appendChild(row);
+
+    if (bidder.reasons.length) {
+      card.appendChild(reasonList(bidder.reasons));
+    } else {
+      card.appendChild(el('p', 'muted', 'No adverse findings against this bidder.'));
+    }
+    panel.appendChild(card);
+  });
+}
+
+// Start with a couple of empty rows so the form is usable immediately.
+addBidRow();
+addBidRow();
 
 /* ----------------------------------------------------------------- search */
 

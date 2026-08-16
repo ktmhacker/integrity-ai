@@ -583,15 +583,47 @@ def reset(db: Session) -> None:
     db.commit()
 
 
+def rebuild_schema() -> None:
+    """DROP every table, then recreate it from the current models.
+
+    `create_all()` only issues CREATE TABLE for tables that do not exist - it
+    never adds a column to an existing one. So when the models gain a column,
+    a deployment whose database predates it fails at startup with
+    `UndefinedColumn`, which is precisely what this exists to recover from.
+
+    Destructive, and deliberately opt-in: pass --rebuild, or set
+    REBUILD_SCHEMA=true (the env var route exists because a managed host's
+    dashboard makes environment variables far easier to toggle than start
+    commands). Turn it off again after one successful deploy, or every future
+    deploy will wipe the database.
+
+    This is a stopgap for stub data. A deployment holding records anyone cares
+    about wants Alembic migrations instead.
+    """
+    print("  ! REBUILD: dropping every table and recreating from models")
+    print("  ! all existing rows will be lost")
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    print("  ! schema rebuilt")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed the Integrity AI database.")
     parser.add_argument(
         "--reset", action="store_true", help="delete existing rows before seeding"
     )
+    parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="DESTRUCTIVE: drop and recreate every table, for schema changes",
+    )
     args = parser.parse_args()
 
     settings = get_settings()
     print(f"Seeding {settings.database_url.split('@')[-1]}")
+
+    if args.rebuild or os.environ.get("REBUILD_SCHEMA", "").lower() in {"1", "true", "yes"}:
+        rebuild_schema()
 
     Base.metadata.create_all(bind=engine)
     init_db()

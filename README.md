@@ -64,13 +64,60 @@ Compose starts Postgres, waits for it to become healthy, seeds it, and serves
 the app on <http://localhost:8000>. The database port is not published to the
 host — only the app container can reach it.
 
-### Option C — Render
+### Option C — Render (live public URL)
 
-Push the repo and point Render at `render.yaml`. It provisions a managed
-Postgres, injects `DATABASE_URL`, generates `JWT_SECRET`, and terminates HTTPS
-at the edge. `FERNET_KEY` is marked `sync: false` and must be pasted in by hand
-— it is the one secret that must stay stable across deploys, because rotating it
-orphans every encrypted record.
+`render.yaml` is a Blueprint: Render reads it and provisions both the web
+service and a managed Postgres, injects `DATABASE_URL`, generates `JWT_SECRET`,
+and terminates HTTPS at the edge.
+
+1. **Push to GitHub.** Render deploys from a repository.
+
+   ```bash
+   git remote add origin https://github.com/<you>/integrity-ai.git
+   git push -u origin main
+   ```
+
+2. **Generate the encryption key** and keep the output somewhere safe:
+
+   ```bash
+   python -m app.keygen
+   ```
+
+3. **Create the Blueprint.** At <https://dashboard.render.com> →
+   *New* → *Blueprint* → connect the repository. Render finds `render.yaml`
+   and shows the service plus the database it will create.
+
+4. **Fill in the secrets it asks for** (these are the `sync: false` variables,
+   deliberately absent from the repo):
+
+   | Variable | Value |
+   |----------|-------|
+   | `FERNET_KEY` | the `FERNET_KEY=` line from step 2 |
+   | `DEMO_OFFICER_PASSWORD` | a password you choose |
+   | `DEMO_ANALYST_PASSWORD` | a password you choose |
+   | `DEMO_AUDITOR_PASSWORD` | a password you choose |
+
+5. **Apply.** First build takes 3–5 minutes. The live URL is
+   `https://integrity-ai.onrender.com` (Render appends a suffix if the name is
+   taken). `startCommand` seeds the database on boot, and the seed is
+   idempotent, so redeploys do not duplicate rows.
+
+6. **Verify:**
+
+   ```bash
+   curl https://<your-app>.onrender.com/health
+   curl https://<your-app>.onrender.com/api/demo/injection | python -m json.tool
+   ```
+
+**Two things to know about the free tier.** The web service sleeps after ~15
+minutes of inactivity and takes ~50 seconds to wake, so warm it up before a
+live demo. Free Postgres instances expire after 30 days — check the expiry date
+before submission day.
+
+> **`FERNET_KEY` must stay stable.** It is `sync: false` rather than
+> `generateValue: true` on purpose: Render's generator produces a random string,
+> not a valid 32-byte url-safe base64 Fernet key, and a *changed* key orphans
+> every encrypted director record. Set it once and leave it.
 
 ---
 
